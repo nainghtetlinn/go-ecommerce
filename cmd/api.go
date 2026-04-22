@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+	"github.com/nainghtetlinn/go-ecommerce/internal/products"
 )
 
 func (app *application) mount() http.Handler {
@@ -22,6 +23,11 @@ func (app *application) mount() http.Handler {
 	r.Get("/ping", func(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("pong"))
 	})
+
+	productService := products.NewService()
+	productHandler := products.NewHandler(productService)
+
+	r.Get("/products", productHandler.ListProducts)
 
 	return r
 }
