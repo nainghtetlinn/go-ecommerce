@@ -44,6 +44,10 @@ func (h *handler) GetProduct(w http.ResponseWriter, r *http.Request) {
 	}
 
 	product, err := h.service.GetProductByID(r.Context(), id)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 
 	json.Write(w, http.StatusOK, product)
 }
