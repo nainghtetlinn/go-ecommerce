@@ -7,7 +7,50 @@ package repo
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const createOrder = `-- name: CreateOrder :one
+INSERT INTO orders (customer_id) VALUES ($1) RETURNING id, customer_id, created_at
+`
+
+func (q *Queries) CreateOrder(ctx context.Context, customerID int64) (Order, error) {
+	row := q.db.QueryRow(ctx, createOrder, customerID)
+	var i Order
+	err := row.Scan(&i.ID, &i.CustomerID, &i.CreatedAt)
+	return i, err
+}
+
+const createOrderItem = `-- name: CreateOrderItem :one
+INSERT INTO order_items (order_id, product_id, quantity, price_cents)
+VALUES ($1, $2, $3, $4) RETURNING id, order_id, product_id, quantity, price_cents
+`
+
+type CreateOrderItemParams struct {
+	OrderID    int64 `json:"order_id"`
+	ProductID  int64 `json:"product_id"`
+	Quantity   int32 `json:"quantity"`
+	PriceCents int32 `json:"price_cents"`
+}
+
+func (q *Queries) CreateOrderItem(ctx context.Context, arg CreateOrderItemParams) (OrderItem, error) {
+	row := q.db.QueryRow(ctx, createOrderItem,
+		arg.OrderID,
+		arg.ProductID,
+		arg.Quantity,
+		arg.PriceCents,
+	)
+	var i OrderItem
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.ProductID,
+		&i.Quantity,
+		&i.PriceCents,
+	)
+	return i, err
+}
 
 const findProductByID = `-- name: FindProductByID :one
 SELECT id, name, price_in_centers, quantity, created_at FROM products
@@ -25,6 +68,58 @@ func (q *Queries) FindProductByID(ctx context.Context, id int64) (Product, error
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listOrders = `-- name: ListOrders :many
+SELECT
+    o.id AS order_id,
+    o.customer_id,
+    o.created_at,
+    oi.id AS order_item_id,
+    oi.product_id AS order_item_product_id,
+    oi.quantity AS order_item_quantity,
+    oi.price_cents AS order_item_price_cents
+FROM orders o
+LEFT JOIN order_items oi ON oi.order_id = o.id
+ORDER BY o.id, oi.id
+`
+
+type ListOrdersRow struct {
+	OrderID             int64              `json:"order_id"`
+	CustomerID          int64              `json:"customer_id"`
+	CreatedAt           pgtype.Timestamptz `json:"created_at"`
+	OrderItemID         pgtype.Int8        `json:"order_item_id"`
+	OrderItemProductID  pgtype.Int8        `json:"order_item_product_id"`
+	OrderItemQuantity   pgtype.Int4        `json:"order_item_quantity"`
+	OrderItemPriceCents pgtype.Int4        `json:"order_item_price_cents"`
+}
+
+func (q *Queries) ListOrders(ctx context.Context) ([]ListOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listOrders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrdersRow
+	for rows.Next() {
+		var i ListOrdersRow
+		if err := rows.Scan(
+			&i.OrderID,
+			&i.CustomerID,
+			&i.CreatedAt,
+			&i.OrderItemID,
+			&i.OrderItemProductID,
+			&i.OrderItemQuantity,
+			&i.OrderItemPriceCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listProducts = `-- name: ListProducts :many
@@ -55,4 +150,30 @@ func (q *Queries) ListProducts(ctx context.Context) ([]Product, error) {
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateProductStockByID = `-- name: UpdateProductStockByID :one
+UPDATE products
+SET quantity = quantity - $2
+WHERE id = $1
+  AND quantity >= $2
+RETURNING id, name, price_in_centers, quantity, created_at
+`
+
+type UpdateProductStockByIDParams struct {
+	ID       int64 `json:"id"`
+	Quantity int32 `json:"quantity"`
+}
+
+func (q *Queries) UpdateProductStockByID(ctx context.Context, arg UpdateProductStockByIDParams) (Product, error) {
+	row := q.db.QueryRow(ctx, updateProductStockByID, arg.ID, arg.Quantity)
+	var i Product
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.PriceInCenters,
+		&i.Quantity,
+		&i.CreatedAt,
+	)
+	return i, err
 }
